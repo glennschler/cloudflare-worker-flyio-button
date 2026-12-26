@@ -1,0 +1,8 @@
+name = "flyio-tailscale-button"
+main = "src/index.js"
+compatibility_date = "2025-12-01"
+
+# Do NOT put secrets in this file.
+# Set secrets via:
+#   npx wrangler secret put FLY_API_TOKEN
+#   npx wrangler secret put ACCESS_PASSPHRASE
