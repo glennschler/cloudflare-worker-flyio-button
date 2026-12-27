@@ -1,49 +1,32 @@
 /**
  * Cloudflare Worker: Fly.io Tailscale Exit-Node Control Panel
- * App: tailscale-01 (fra, lhr, iad)
  * Zero external runtime dependencies.
  *
- * Required secrets:
- *   - FLY_API_TOKEN      App-scoped Fly deploy token (never exposed to browser)
- *   - ACCESS_PASSPHRASE  Passphrase/PIN required to view status or toggle machines
+ * Required environment variables / secrets:
+ *   - FLY_APP_NAME       Fly.io app name (plaintext var in wrangler.toml or Cloudflare Dashboard)
+ *   - FLY_API_TOKEN      App-scoped Fly deploy token (secret, never exposed to browser)
+ *   - ACCESS_PASSPHRASE  Passphrase/PIN required to view status or toggle machines (secret)
  */
-
-const FLY_APP = "tailscale-01";
-const FLY_API_BASE = `https://api.machines.dev/v1/apps/${FLY_APP}/machines`;
 
 const SESSION_COOKIE_NAME = "ts_panel_session";
 const SESSION_TTL_SECONDS = 60 * 60 * 24; // 24 hours
+const TEXT_ENCODER = new TextEncoder();
 
-// Strict allowlist of the 3 managed machines (no ams).
-const MACHINES = Object.freeze([
-  {
-    id: "28745944b4ed78",
-    region: "fra",
-    city: "Frankfurt",
-    country: "DE",
-    seldomUsed: false,
-    note: "",
-  },
-  {
-    id: "781119e3f1ee28",
-    region: "lhr",
-    city: "London",
-    country: "GB",
-    seldomUsed: false,
-    note: "",
-  },
-  {
-    id: "d8d97e64f73958",
-    region: "iad",
+// Optional friendly metadata for known Fly.io regions (no hardcoded machine IDs).
+const REGION_META = Object.freeze({
+  fra: { city: "Frankfurt", country: "DE", seldomUsed: false, note: "" },
+  lhr: { city: "London", country: "GB", seldomUsed: false, note: "" },
+  iad: {
     city: "Ashburn, US East",
     country: "US",
     seldomUsed: true,
     note: "Seldom used — keep stopped to stay under $5/mo",
   },
-]);
+});
 
-const MACHINE_BY_ID = new Map(MACHINES.map((m) => [m.id, m]));
-const TEXT_ENCODER = new TextEncoder();
+function getFlyApiBase(env) {
+  return `https://api.machines.dev/v1/apps/${encodeURIComponent(env.FLY_APP_NAME)}/machines`;
+}
 
 export default {
   async fetch(request, env) {
@@ -59,13 +42,22 @@ export default {
       if (method !== "GET" && method !== "HEAD") {
         return methodNotAllowed("GET, HEAD");
       }
+      const appName = env.FLY_APP_NAME || "Not configured";
       const authenticated = env.ACCESS_PASSPHRASE
         ? await isAuthenticated(request, env.ACCESS_PASSPHRASE)
         : false;
-      const missingConfig = !env.FLY_API_TOKEN || !env.ACCESS_PASSPHRASE;
-      const authFailed = !authenticated && url.searchParams.get("auth") === "failed";
+      const missingConfig =
+        !env.FLY_APP_NAME || !env.FLY_API_TOKEN || !env.ACCESS_PASSPHRASE;
+      const authFailed =
+        !authenticated && url.searchParams.get("auth") === "failed";
       const nonce = generateNonce();
-      const html = renderHtml({ authenticated, missingConfig, authFailed, nonce });
+      const html = renderHtml({
+        appName,
+        authenticated,
+        missingConfig,
+        authFailed,
+        nonce,
+      });
       return new Response(method === "HEAD" ? null : html, {
         status: 200,
         headers: htmlHeaders(nonce),
@@ -170,17 +162,22 @@ async function handleLogin(request, url, env) {
   return jsonResponse({ ok: true }, 200, { "Set-Cookie": cookie });
 }
 
+async function fetchMachinesList(env) {
+  const flyRes = await fetch(getFlyApiBase(env), {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${env.FLY_API_TOKEN}`,
+      Accept: "application/json",
+    },
+    signal: AbortSignal.timeout(10000),
+  });
+  return flyRes;
+}
+
 async function handleStatus(env) {
   let flyRes;
   try {
-    flyRes = await fetch(FLY_API_BASE, {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${env.FLY_API_TOKEN}`,
-        Accept: "application/json",
-      },
-      signal: AbortSignal.timeout(10000),
-    });
+    flyRes = await fetchMachinesList(env);
   } catch (err) {
     return jsonResponse(
       { error: `Could not reach Fly Machines API: ${err.message}` },
@@ -203,49 +200,50 @@ async function handleStatus(env) {
     return jsonResponse({ error: "Invalid JSON from Fly Machines API." }, 502);
   }
 
-  const byId = new Map();
-  if (Array.isArray(rawMachines)) {
-    for (const item of rawMachines) {
-      if (item && typeof item.id === "string" && MACHINE_BY_ID.has(item.id)) {
-        byId.set(item.id, item);
-      }
-    }
-  }
-
-  // Always return strictly our 3 known regions in canonical order.
-  const machines = MACHINES.map((meta) => {
-    const live = byId.get(meta.id);
-    const guest = live?.config?.guest;
-    return {
-      id: meta.id,
-      region: meta.region,
-      city: meta.city,
-      country: meta.country,
-      seldomUsed: meta.seldomUsed,
-      note: meta.note,
-      state: typeof live?.state === "string" ? live.state : "missing",
-      updatedAt: typeof live?.updated_at === "string" ? live.updated_at : null,
-      spec:
-        guest && guest.cpu_kind && guest.memory_mb
-          ? `${guest.cpu_kind}${guest.cpus ? `-${guest.cpus}x` : ""} · ${guest.memory_mb}MB`
-          : null,
-    };
-  });
+  const list = Array.isArray(rawMachines) ? rawMachines : [];
+  const machines = list
+    .filter((live) => live && typeof live.id === "string")
+    .map((live) => {
+      const region =
+        typeof live.region === "string" ? live.region.toLowerCase() : "unknown";
+      const meta = REGION_META[region] || {
+        city: region.toUpperCase(),
+        country: "FLY",
+        seldomUsed: false,
+        note: "",
+      };
+      const guest = live?.config?.guest;
+      return {
+        id: live.id,
+        name: typeof live.name === "string" ? live.name : live.id,
+        region,
+        city: meta.city,
+        country: meta.country,
+        seldomUsed: meta.seldomUsed,
+        note: meta.note,
+        state: typeof live.state === "string" ? live.state : "unknown",
+        updatedAt: typeof live.updated_at === "string" ? live.updated_at : null,
+        spec:
+          guest && guest.cpu_kind && guest.memory_mb
+            ? `${guest.cpu_kind}${guest.cpus ? `-${guest.cpus}x` : ""} · ${guest.memory_mb}MB`
+            : null,
+      };
+    })
+    .sort((a, b) => a.region.localeCompare(b.region));
 
   return jsonResponse({
-    app: FLY_APP,
+    app: env.FLY_APP_NAME,
     checkedAt: new Date().toISOString(),
     machines,
   });
 }
 
 async function handleMachineAction(env, machineId, action) {
-  const meta = MACHINE_BY_ID.get(machineId);
-  if (!meta) {
-    return jsonResponse({ error: "Unknown machine ID." }, 404);
+  if (!/^[a-zA-Z0-9_-]+$/.test(machineId)) {
+    return jsonResponse({ error: "Invalid machine ID format." }, 400);
   }
 
-  const endpoint = `${FLY_API_BASE}/${encodeURIComponent(meta.id)}/${action}`;
+  const endpoint = `${getFlyApiBase(env)}/${encodeURIComponent(machineId)}/${action}`;
   let flyRes;
   try {
     flyRes = await fetch(endpoint, {
@@ -266,15 +264,14 @@ async function handleMachineAction(env, machineId, action) {
   if (!flyRes.ok) {
     const detail = await readFlyError(flyRes);
     return jsonResponse(
-      { error: `Failed to ${action} ${meta.region.toUpperCase()} (${flyRes.status}): ${detail}` },
+      { error: `Failed to ${action} machine ${machineId} (${flyRes.status}): ${detail}` },
       flyRes.status === 401 || flyRes.status === 403 ? 502 : flyRes.status
     );
   }
 
   return jsonResponse({
     ok: true,
-    id: meta.id,
-    region: meta.region,
+    id: machineId,
     action,
   });
 }
@@ -297,6 +294,12 @@ async function readFlyError(response) {
 /* -------------------------------------------------------------------------- */
 
 async function requireAuthAndConfig(request, env) {
+  if (!env.FLY_APP_NAME) {
+    return jsonResponse(
+      { error: "Environment variable FLY_APP_NAME is not configured." },
+      500
+    );
+  }
   if (!env.ACCESS_PASSPHRASE) {
     return jsonResponse(
       { error: "Server secret ACCESS_PASSPHRASE is not configured." },
@@ -492,13 +495,23 @@ function methodNotAllowed(allow) {
 /* Embedded UI                                                                */
 /* -------------------------------------------------------------------------- */
 
-function renderHtml({ authenticated, missingConfig, authFailed, nonce }) {
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function renderHtml({ appName, authenticated, missingConfig, authFailed, nonce }) {
+  const safeAppName = escapeHtml(appName);
   const loginHidden = authenticated ? " hidden" : "";
   const panelHidden = authenticated ? "" : " hidden";
   const loginErrorHidden = authFailed ? "" : " hidden";
   const loginErrorText = authFailed ? "Incorrect passphrase." : "";
   const configBanner = missingConfig
-    ? `<p class="banner banner-warn" role="alert">Missing Worker secret(s): configure both <code>FLY_API_TOKEN</code> and <code>ACCESS_PASSPHRASE</code> with <code>wrangler secret put</code>.</p>`
+    ? `<p class="banner banner-warn" role="alert">Missing Worker config: set <code>FLY_APP_NAME</code> as a variable, plus <code>FLY_API_TOKEN</code> and <code>ACCESS_PASSPHRASE</code> with <code>wrangler secret put</code>.</p>`
     : "";
 
   return `<!DOCTYPE html>
@@ -507,7 +520,7 @@ function renderHtml({ authenticated, missingConfig, authFailed, nonce }) {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>tailscale-01 | Exit Nodes</title>
+  <title>${safeAppName} | Exit Nodes</title>
   <style nonce="${nonce}">
     :root {
       color-scheme: light dark;
@@ -703,6 +716,7 @@ function renderHtml({ authenticated, missingConfig, authFailed, nonce }) {
       line-height: 1.2;
       margin: 0;
       letter-spacing: -0.015em;
+      word-break: break-all;
     }
 
     .subtitle {
@@ -1066,7 +1080,7 @@ function renderHtml({ authenticated, missingConfig, authFailed, nonce }) {
   <div class="shell">
     <header>
       <div class="brand">
-        <h1>tailscale-01</h1>
+        <h1>${safeAppName}</h1>
         <p class="subtitle">Fly.io exit-node control panel</p>
       </div>
       <div id="header-actions" class="header-actions"${panelHidden}>
@@ -1288,7 +1302,9 @@ function renderHtml({ authenticated, missingConfig, authFailed, nonce }) {
 
           const metaLine = document.createElement("div");
           metaLine.className = "meta-line";
-          metaLine.textContent = m.spec ? m.id + " · " + m.spec : m.id;
+          const labelParts = [m.name, m.id];
+          if (m.spec) labelParts.push(m.spec);
+          metaLine.textContent = labelParts.join(" · ");
           regionWrap.appendChild(metaLine);
 
           const badge = document.createElement("span");
@@ -1336,7 +1352,7 @@ function renderHtml({ authenticated, missingConfig, authFailed, nonce }) {
         }
 
         summaryPill.textContent = runningCount + " of " + machines.length + " running";
-        costWarning.hidden = runningCount < machines.length;
+        costWarning.hidden = machines.length < 3 || runningCount < machines.length;
         return hasTransient;
       }
 
