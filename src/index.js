@@ -9,7 +9,7 @@
  */
 
 const SESSION_COOKIE_NAME = "ts_panel_session";
-const SESSION_TTL_SECONDS = 60 * 60 * 24; // 24 hours
+const SESSION_TTL_SECONDS = 60 * 60 * 1; // 1 hours
 const TEXT_ENCODER = new TextEncoder();
 
 // Optional friendly metadata for known Fly.io regions (no hardcoded machine IDs).
@@ -1100,7 +1100,7 @@ function renderHtml({ appName, authenticated, missingConfig, authFailed, nonce }
         <form id="login-form" action="/api/login" method="POST">
           <div class="field">
             <label for="passphrase">Access passphrase</label>
-            <span id="passphrase-hint" class="hint">Stored as an HttpOnly session cookie for 24 hours.</span>
+            <span id="passphrase-hint" class="hint">Stored as an HttpOnly session cookie for 1 hours.</span>
             <div class="password-row">
               <input
                 id="passphrase"

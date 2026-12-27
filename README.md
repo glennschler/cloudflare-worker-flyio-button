@@ -1,6 +1,6 @@
-# Fly.io Tailscale Exit-Node Control Panel
+# Fly.io Machines Control Panel
 
-Single-file, zero-dependency Cloudflare Worker (`src/index.js`) with a mobile-friendly HTML UI to view live status and start/stop your `tailscale-01` Fly.io exit-node machines.
+Single-file, zero-dependency Cloudflare Worker (`src/index.js`) with a mobile-friendly HTML UI to view live status and start/stop your Fly.io app's machines.
 
 ## Managed Machines
 
@@ -11,12 +11,12 @@ Only these machine IDs are allowlisted server-side. `FLY_API_TOKEN` is never sen
 
 ## Setup & Deploy
 
-### 1. Create an app-scoped Fly.io deploy token (optional if you already have one)
+### 1. Create an app-scoped Fly.io deploy token. Be sure to Scope it to only the one app
 
 ```bash
 # find the fly app name
 fly status
-fly tokens create deploy -a <app name> --name "tailscale-app-start-stop-button"
+fly tokens create deploy -a <app name> --name "fly-app-start-stop-button"
 ```
 
 ### 2. Set Cloudflare Worker secrets
@@ -28,6 +28,7 @@ npx wrangler secret put ACCESS_PASSPHRASE
 ```
 
 - `FLY_API_TOKEN`: your app-scoped Fly deploy token for app
+- `FLY_APP_NAME`: the Fly app name
 - `ACCESS_PASSPHRASE`: a passphrase or PIN required to unlock the UI (stored as a signed `HttpOnly`, `SameSite=Strict` cookie for 24 hours; rotating the secret invalidates active sessions)
 
 ### 3. Deploy
