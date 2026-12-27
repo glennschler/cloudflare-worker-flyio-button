@@ -1,4 +1,4 @@
-name = "flyio-tailscale-button"
+name = "flyio-app-machines-button-control"
 main = "src/index.js"
 compatibility_date = "2025-12-01"
 

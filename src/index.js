@@ -1,5 +1,5 @@
 /**
- * Cloudflare Worker: Fly.io Tailscale Exit-Node Control Panel
+ * Cloudflare Worker: Fly.io App Control Panel
  * Zero external runtime dependencies.
  *
  * Required environment variables / secrets:
@@ -351,7 +351,7 @@ async function verifySessionToken(token, secret) {
 async function hmacSign(message, secret) {
   const key = await crypto.subtle.importKey(
     "raw",
-    TEXT_ENCODER.encode(`ts-exit-panel-v1:${secret}`),
+    TEXT_ENCODER.encode(`fly-io-panel-v1:${secret}`),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"]
@@ -520,7 +520,7 @@ function renderHtml({ appName, authenticated, missingConfig, authFailed, nonce }
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>${safeAppName} | Exit Nodes</title>
+  <title>${safeAppName} | App Machines</title>
   <style nonce="${nonce}">
     :root {
       color-scheme: light dark;
@@ -1081,7 +1081,7 @@ function renderHtml({ appName, authenticated, missingConfig, authFailed, nonce }
     <header>
       <div class="brand">
         <h1>${safeAppName}</h1>
-        <p class="subtitle">Fly.io exit-node control panel</p>
+        <p class="subtitle">Fly.io app machines control panel</p>
       </div>
       <div id="header-actions" class="header-actions"${panelHidden}>
         <button id="logout-btn" type="button" class="btn-compact">Lock</button>
@@ -1094,7 +1094,7 @@ function renderHtml({ appName, authenticated, missingConfig, authFailed, nonce }
       <section id="login-view" class="card login-card" aria-labelledby="login-heading"${loginHidden}>
         <div>
           <h2 id="login-heading">Unlock control panel</h2>
-          <p>Enter your passphrase to view status and start or stop exit nodes.</p>
+          <p>Enter your passphrase to view status and start or stop machines.</p>
         </div>
 
         <form id="login-form" action="/api/login" method="POST">
